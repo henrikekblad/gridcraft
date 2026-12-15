@@ -1,0 +1,68 @@
+# Fork only (henrikekblad/gridcraft, branch rave-printrange1): builds the temporary
+# gridcraft-cli tarballs Rave's office image uses for spreadsheet previews until a GridCraft
+# release has storytold/gridcraft#5445 (styled blank cells no longer print as pages).
+# Source: GridCraft main 0a714912 (the 2026-12-15 nightly) with #5445's commits. Same inputs as
+# the official Linux release job: Ubuntu 22.04 (glibc 2.35) runners, craft-fonts at gridcraft's
+# release pin, CARGO_INCREMENTAL=0. Only the CLI is built; the tarball keeps the release layout
+# (gridcraft-<version>-linux-<arch>/bin/gridcraft-cli plus the licences). No secrets.
+# release.yml and notify-services.yml are removed on this branch, so publishing the fork's
+# release starts nothing.
+name: Rave gridcraft-cli (fork)
+on:
+  push:
+    branches: [rave-printrange1]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  cli:
+    name: gridcraft-cli ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x86_64, runner: ubuntu-22.04 }
+          - { arch: aarch64, runner: ubuntu-22.04-arm }
+    env:
+      CARGO_INCREMENTAL: 0
+      CARGO_TERM_COLOR: always
+      GRIDCRAFT_VERSION: 0.20.0-main.0a714912.printrange1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.1
+      - name: craft-fonts (release.yml's craft-fonts-ref)
+        run: |
+          git clone --filter=blob:none https://github.com/storytold/craft-fonts craft-fonts
+          git -C craft-fonts checkout 37827adc41fd165f9a9234ac40f94dbad353aa69
+      - name: Build
+        env:
+          CRAFT_FONTS_DIR: ${{ github.workspace }}/craft-fonts
+          CRAFT_FONTS_REQUIRED: "1"
+        run: cargo build --release --locked -p gridcraft-cli
+      - name: Package
+        env:
+          CRAFT_FONTS_DIR: ${{ github.workspace }}/craft-fonts
+        run: |
+          set -euo pipefail
+          . packaging/env.sh
+          name="gridcraft-$VERSION-linux-${{ matrix.arch }}"
+          stage="dist/stage/$name"
+          install -Dm755 target/release/gridcraft-cli "$stage/bin/gridcraft-cli"
+          strip "$stage/bin/gridcraft-cli"
+          mkdir -p "$stage/share/doc/gridcraft"
+          copy_docs "$stage/share/doc/gridcraft"
+          "$stage/bin/gridcraft-cli" --version
+          mkdir -p dist/out
+          tar -C dist/stage --owner=0 --group=0 --numeric-owner -czf "dist/out/$name.tar.gz" "$name"
+          (cd dist/out && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256")
+          cat dist/out/*.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gridcraft-cli-${{ matrix.arch }}
+          path: dist/out/*
